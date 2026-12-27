@@ -4,10 +4,10 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 #include "Matching.hpp"
+#include "OrderIndex.hpp"
 #include "OrderPool.hpp"
 #include "PriceLevel.hpp"
 #include "Types.hpp"
@@ -36,7 +36,7 @@ struct BookSnapshot {
 // classic ticked-array design used by latency-sensitive venues.
 //
 // Resting orders live in `pool_` (zero per-order heap allocation); an
-// order_id -> location index gives O(1) cancel. Only RESTING orders are indexed.
+// order_id -> node index gives O(1) cancel. Only RESTING orders are indexed.
 class OrderBook {
 public:
     // The book covers ticks [min_price, max_price]. A LIMIT order or MODIFY whose
@@ -56,8 +56,8 @@ public:
         }
     }
 
-    // Non-copyable / non-movable: levels hold a pointer into pool_, and Locations
-    // hold tick indices into the level arrays, so the book must keep its address.
+    // Non-copyable / non-movable: levels hold a pointer to pool_, and the id-index
+    // holds pointers to nodes inside pool_, so the book must keep its address.
     OrderBook(const OrderBook&)            = delete;
     OrderBook& operator=(const OrderBook&) = delete;
 
@@ -104,23 +104,23 @@ public:
     // Cancel a resting order by id. O(1) unlink; the only non-O(1) part is the
     // best-index re-scan when the BEST level empties (bounded by the band).
     bool cancel(OrderId id) {
-        auto idx = index_.find(id);
-        if (idx == index_.end()) {
+        OrderNode* const node = index_.erase(id);
+        if (node == nullptr) {
             return false;
         }
-        const Location loc = idx->second;
-        if (loc.side == Side::Buy) {
-            bid_levels_[loc.index].remove(loc.node);
-            if (bid_levels_[loc.index].empty() && loc.index == best_bid_idx_) {
+        const Side        side = node->order.side;            // read before remove() recycles it
+        const std::size_t i    = index_of(node->order.price);
+        if (side == Side::Buy) {
+            bid_levels_[i].remove(node);
+            if (bid_levels_[i].empty() && i == best_bid_idx_) {
                 rescan_best_bid();
             }
         } else {
-            ask_levels_[loc.index].remove(loc.node);
-            if (ask_levels_[loc.index].empty() && loc.index == best_ask_idx_) {
+            ask_levels_[i].remove(node);
+            if (ask_levels_[i].empty() && i == best_ask_idx_) {
                 rescan_best_ask();
             }
         }
-        index_.erase(idx);
         return true;
     }
 
@@ -148,11 +148,11 @@ public:
     // Returns nullopt, with the book unchanged, if the id is not resting or the new
     // price is outside the band (checked BEFORE the cancel, so the order survives).
     std::optional<std::vector<Trade>> modify(OrderId id, Price new_price, Quantity new_qty) {
-        auto idx = index_.find(id);
-        if (idx == index_.end() || !in_band(new_price)) {
+        const OrderNode* const node = index_.find(id);
+        if (node == nullptr || !in_band(new_price)) {
             return std::nullopt;
         }
-        const Side side = idx->second.side;
+        const Side side = node->order.side;
         cancel(id);
 
         Order replacement;
@@ -237,14 +237,6 @@ public:
 private:
     static constexpr std::size_t NONE = std::numeric_limits<std::size_t>::max();
 
-    // Where a resting order lives, for O(1) cancel: which side, which tick index,
-    // and the node handle into that level's intrusive list.
-    struct Location {
-        Side        side;
-        std::size_t index;
-        OrderNode*  node;
-    };
-
     bool in_band(Price price) const {
         return price >= min_price_ && price <= price_at(band_ - 1);
     }
@@ -282,11 +274,11 @@ private:
         if (order.side == Side::Buy) {
             OrderNode* node = bid_levels_[i].add(order);
             if (best_bid_idx_ == NONE || i > best_bid_idx_) best_bid_idx_ = i;
-            index_[order.id] = Location{Side::Buy, i, node};
+            index_.insert(order.id, node);
         } else {
             OrderNode* node = ask_levels_[i].add(order);
             if (best_ask_idx_ == NONE || i < best_ask_idx_) best_ask_idx_ = i;
-            index_[order.id] = Location{Side::Sell, i, node};
+            index_.insert(order.id, node);
         }
     }
 
@@ -340,7 +332,7 @@ private:
     std::vector<PriceLevel> ask_levels_;
     std::size_t best_bid_idx_ = NONE;        // highest non-empty bid index
     std::size_t best_ask_idx_ = NONE;        // lowest  non-empty ask index
-    std::unordered_map<OrderId, Location> index_;
+    OrderIndex  index_;                      // id -> node, for O(1) cancel / modify
 };
 
 } // namespace matchengine
