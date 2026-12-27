@@ -77,7 +77,11 @@ Every entry is a "why did you do it that way?" you should be able to defend.
 
 ## 7. Deliberate simplifications (and how I'd extend them)
 
-- **Unique order ids** are assumed (caller's responsibility), as on real venues.
+- **Ids are only checked against RESTING orders.** `submit_limit` rejects an id
+  that is already in the book (`RejectReason::DuplicateId`), because a second index
+  entry would overwrite the first and leave an order nobody could cancel. Ids of
+  filled or cancelled orders may be reused: remembering every id ever seen would
+  need unbounded memory. The check costs one hash lookup per submit.
 - **`Trade.sequence` is currently 0** — a global event-sequence counter is the
   natural next step (stamps a total order on all executions).
 - **Convenience `submit_*` returns `std::vector<Trade>`** — fine for callers, but
