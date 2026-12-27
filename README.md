@@ -135,6 +135,23 @@ resolution floor, and the worst-case `max` (~5–16 ms) is a Windows scheduler
 quantum (OS jitter) — which is why we report **percentiles, not max**. Each row
 above is an independent, reproducible before/after measured the same way.
 
+**Flat id-index.** The `order_id → node` index used to be a `std::unordered_map`, which
+allocates one heap node per resting order. It is now a flat open-addressing table
+(`OrderIndex.hpp`). Measured separately from the table above, on a noisy 4-core Linux
+cloud VM (GCC 13 `-O3`), median of 15 interleaved runs:
+
+| Workload | Index | Throughput | p50 | p99 |
+|---|---|---:|---:|---:|
+| limit-only | `unordered_map` | 7.11 M/s      | 103 ns | 683 ns |
+| limit-only | flat table      | **10.56 M/s** | 165 ns | 493 ns |
+| mixed      | `unordered_map` | 6.08 M/s      | 152 ns | 1033 ns |
+| mixed      | flat table      | **11.50 M/s** | 167 ns | 630 ns |
+
+*Mixed* is 60% limit, 25% cancel, 10% market, 5% modify, with every cancel and modify
+aimed at an order that is really resting. Throughput and p99 improve; the median single
+call gets slightly slower. `tests/test_allocations.cpp` checks that resting, filling and
+cancelling allocate nothing once the buffers have grown to their working size.
+
 **Feed → match pipeline:** a lock-free SPSC ring (`include/matchengine/SpscRing.hpp`)
 decouples a feed (producer) thread from the matching (consumer) thread. With orders
 pre-generated the ring is pure overhead, so the pipeline (~6.9 M/s) runs *slower*
