@@ -64,7 +64,7 @@ void print_help() {
         "    HELP                             this text\n"
         "    QUIT                             exit\n"
         "  notes: prices are integer ticks in [" << kMinPrice << ", " << kMaxPrice << "];\n"
-        "         order ids must be unique; '#' starts a comment.\n";
+        "         an id already resting in the book is rejected; '#' starts a comment.\n";
 }
 
 void print_trade(const Trade& t) {
@@ -133,7 +133,10 @@ bool handle_line(std::string_view raw, OrderBook& book, std::vector<Trade>& buf,
             o.type     = OrderType::Limit;
             o.price    = cmd->price;
             o.quantity = cmd->quantity;
-            book.submit_limit(o, buf);
+            if (book.submit_limit(o, buf) == RejectReason::DuplicateId) {
+                std::cout << "  ! rejected: order #" << cmd->id << " is already resting\n";
+                return true;
+            }
             Quantity filled = 0;
             for (const Trade& t : buf) { print_trade(t); filled += t.quantity; }
             if (filled < cmd->quantity) {
