@@ -39,8 +39,9 @@ enum class OrderType : std::uint8_t {
 // Why the book refused an order. A rejected order has NO effect: it neither
 // trades nor rests, and the book is exactly as it was before the call.
 enum class RejectReason : std::uint8_t {
-    None,          // accepted
-    DuplicateId,   // an order with this id is already resting
+    None,             // accepted
+    DuplicateId,      // an order with this id is already resting
+    PriceOutOfBand,   // limit price outside the book's [min_price, max_price]
 };
 
 // A Trade (execution) is emitted whenever an incoming order matches a resting
