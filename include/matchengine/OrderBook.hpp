@@ -63,7 +63,16 @@ public:
     // Submit a LIMIT order, APPENDING any resulting trades to `out` (the caller
     // owns and reuses the buffer — the allocation-free hot-path API). Match, then
     // rest any remainder. Matching before resting keeps the book uncrossed.
-    void submit_limit(Order incoming, std::vector<Trade>& out) {
+    //
+    // Returns RejectReason::None if accepted. The id must not belong to an order
+    // that is still RESTING: a second index_ entry would overwrite the first, and
+    // the first order could then trade but never be cancelled. The check runs
+    // before matching, so a rejected order never trades. An id is free to reuse
+    // once its order has been filled or cancelled.
+    RejectReason submit_limit(Order incoming, std::vector<Trade>& out) {
+        if (index_.contains(incoming.id)) {
+            return RejectReason::DuplicateId;
+        }
         auto on_resting_filled = [this](OrderId id) { index_.erase(id); };
         if (incoming.side == Side::Buy) {
             match_buy(incoming, out, on_resting_filled);
@@ -73,9 +82,11 @@ public:
         if (incoming.quantity > 0) {
             rest(incoming);
         }
+        return RejectReason::None;
     }
 
-    // Convenience overload: returns a fresh vector (allocates per call).
+    // Convenience overload: returns a fresh vector (allocates per call). A rejected
+    // order yields no trades; use the overload above to learn the reason.
     std::vector<Trade> submit_limit(Order incoming) {
         std::vector<Trade> out;
         submit_limit(incoming, out);

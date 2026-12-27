@@ -24,6 +24,7 @@ add_executable(unit_tests
   test_spsc_ring.cpp
   test_protocol.cpp
   test_backtest.cpp
+  test_reject.cpp
 )
 target_link_libraries(unit_tests
   PRIVATE

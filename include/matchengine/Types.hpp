@@ -36,6 +36,13 @@ enum class OrderType : std::uint8_t {
     Market,
 };
 
+// Why the book refused an order. A rejected order has NO effect: it neither
+// trades nor rests, and the book is exactly as it was before the call.
+enum class RejectReason : std::uint8_t {
+    None,          // accepted
+    DuplicateId,   // an order with this id is already resting
+};
+
 // A Trade (execution) is emitted whenever an incoming order matches a resting
 // one. The execution PRICE is the resting (passive) order's price — price
 // improvement always goes to the aggressor. That rule lives in the matcher
