@@ -5,7 +5,7 @@
 
 A price-time-priority **limit-order-book matching engine** in modern C++ (C++20).
 
-> ✅ **Status:** Phases 0–4 complete — a fully tested engine (71 tests) at **~13 M orders/s, p99 ≈ 400 ns**, plus a lock-free feed pipeline, an order-protocol parser, and a tiny backtester. See the roadmap below.
+> ✅ **Status:** Phases 0–4 complete — a fully tested engine (93 tests) at **~13 M orders/s, p99 ≈ 400 ns**, plus a lock-free feed pipeline, an order-protocol parser, and a tiny backtester. See the roadmap below.
 
 ## What it does (target)
 
@@ -61,7 +61,9 @@ produces; the SPSC ring hands orders to the one matching thread. See
 - ✅ **Integer-tick prices** (never floating point); single-threaded & deterministic.
 - ✅ **Benchmark harness** — throughput + latency percentiles (p50 / p99 / p999).
 - ✅ **Arena / object-pool allocator** — zero per-order heap allocation on the hot
-  path (an intrusive list of pooled nodes).
+  path once warm (an intrusive list of pooled nodes + a flat id-index), checked by a test.
+- ✅ **Bad input is rejected, not undefined** — a duplicate resting id or a price outside
+  the band returns a `RejectReason` and leaves the book unchanged.
 - ✅ **Lock-free SPSC ring** decoupling a feed thread from the single-threaded
   matching thread.
 - ✅ **Order-protocol parser + replay feed handler**, plus a **tiny strategy
