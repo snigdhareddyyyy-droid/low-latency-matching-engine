@@ -8,59 +8,64 @@ Every entry is a "why did you do it that way?" you should be able to defend.
 - **Single-threaded, deterministic matching core.** Matching is a *total order* of
   events; locks/parallelism would destroy determinism and add latency. Real
   exchanges shard **across** symbols and keep each book single-threaded **within**.
-- **Header-only engine** (`include/matchengine/`). The hot path inlines across
-  translation units — which matters once we benchmark.
-- Pieces: `Order` → `PriceLevel` (one price, FIFO) → `OrderBook` (two sorted sides
-  + an order-id index). Matching logic is the free function `match_at_level`.
+- **Header-only matching core** (`include/matchengine/`), so the hot path inlines into
+  its callers. Only the text-protocol parser is compiled separately (`src/`).
+- Pieces: `Order` → `PriceLevel` (one price, FIFO) → `OrderBook` (one array of levels
+  per side + an order-id index). Matching logic is the free function `match_at_level`.
 
 ## 2. Numeric representation
 
 | Choice | Why |
 |---|---|
 | **Price = `int64` ticks**, never `double` | Exactness (`0.1+0.2 != 0.3`), determinism, faster compares |
-| **`Quantity` = *signed* `int64`** | Lets us assert `remaining >= 0` and catch over-fills; unsigned would underflow and hide the bug |
-| **`SeqNum` monotonic counter** | This is the "time" in price-**time** priority — deterministic & replayable, unlike wall-clock |
+| **`Quantity` = *signed* `int64`** | An over-fill would show up as a negative number; unsigned would wrap to a huge one and hide the bug |
+| **`SeqNum` monotonic counter** | Deterministic & replayable, unlike wall-clock. Numbers the trades (`Trade.sequence`). `Order.sequence` is only carried along: the matcher never reads it, queue position is what gives time priority |
 
 ## 3. Data structures & complexity
 
 | Structure | Choice | Why |
 |---|---|---|
-| Price levels (per side) | `std::map<Price, PriceLevel, Cmp>` (bids `greater`, asks `less`) | Price-sorted; `begin()` = BBO. **Phase 3 candidate:** ticked array for O(1) |
-| Orders within a level | `std::list<Order>` (FIFO) | O(1) front-pop / back-push; **stable iterators** → trivial O(1) cancel |
-| Order-id index | `unordered_map<OrderId, {side, price, level*, iterator}>` | O(1) locate for cancel/modify |
+| Price levels (per side) | Ticked array: `vector<PriceLevel>`, index = `price - min_price`, plus a running best index | O(1) to find any level or the best one; contiguous memory |
+| Orders within a level | Intrusive doubly-linked FIFO of `OrderNode`s | O(1) push-back, pop-front and unlink from the middle |
+| Node memory | `OrderPool`: `std::deque` + free-list | Nodes are recycled, and a deque never moves them, so an `OrderNode*` stays valid |
+| Order-id index | `OrderIndex`: flat hash table, id → `OrderNode*` | O(1) locate for cancel/modify, no allocation per order |
 
 | Operation | Cost | Notes |
 |---|---|---|
-| BBO | **O(1)** | `map.begin()` |
-| Submit limit | **O(log L + k)** | locate level + k fills |
+| BBO | **O(1)** | read the best index |
+| Submit limit | **O(1 + k)** | k fills, plus a re-scan for each best level emptied |
 | Each fill | **O(1)** | front peek + pop/reduce |
-| Cancel | **O(1)** unlink | O(log L) only when a level empties |
-| Modify | O(log L) | cancel + re-submit |
-| Depth (top-k) | **O(k)** | cached `total_quantity` per level |
+| Cancel | **O(1)** | plus a re-scan if it empties the best level |
+| Modify | cancel + submit | |
+| Re-scan for the next best | O(gap), at most O(band) | usually one step; slow only when the book is sparse |
+| Depth (top-k) | O(ticks walked) | cached `total_quantity` per level; empty ticks are skipped one by one |
 
-`L` = distinct active price levels (tens–hundreds), **not** order count.
+The hash index is O(1) on average, and the pool and index occasionally allocate when
+the number of resting orders reaches a new peak. The first version of the engine used
+`std::map` + `std::list`; §8 has the measurements that led here.
 
 ## 4. Price-time priority — how it's enforced
 
-- **Price:** the side maps are sorted, so the matching walk always takes
-  `opposite.begin()` (best price) first, and stops at the first level that no
-  longer crosses.
-- **Time:** within a level, `std::list` order *is* arrival order — match from the
-  front (oldest), append at the back (newest).
+- **Price:** matching always starts at the best level of the opposite side
+  (`best_ask_idx_` / `best_bid_idx_`), moves to the next best when it empties, and
+  stops at the first level that no longer crosses.
+- **Time:** within a level, list order *is* arrival order — match from the front
+  (oldest), append at the back (newest).
 - **Execution price = the resting (passive) order's price.** Price improvement
   goes to the aggressor (buy @105 hitting an ask @100 trades at **100**).
 
 ## 5. O(1) cancel + the index-sync hook
 
-- `cancel(id)`: O(1) hash lookup → O(1) `list::erase` → O(log L) *only* if the
-  level empties. Valid because `std::map` elements never move while in the map
-  (`level*` stable) and `std::list` iterators survive until their own node is
-  erased (`it` stable).
+- `cancel(id)`: hash lookup → `OrderNode*` → unlink from its level → return the node
+  to the pool. The side and price come from the node itself. If that emptied the
+  *best* level, scan for the next non-empty one. The pointer is safe to keep because
+  `OrderPool` never moves a node.
 - **The sync problem:** when matching *fully* fills a resting order it is popped,
   so its index entry must be erased at that instant — done via a **template hook**
   passed into `match_at_level` (zero overhead when unused; one matching
   implementation, no duplication). A *partial* fill leaves the order in place, so
-  no hook fires. Skipping this would let a later `cancel` touch a freed node → UB.
+  no hook fires. Skipping this would let a later `cancel` touch a recycled node,
+  which may already hold a different order.
 
 ## 6. Order types — the one-line insight for each
 

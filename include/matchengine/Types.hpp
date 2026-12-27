@@ -16,9 +16,9 @@ namespace matchengine {
 // tick is $0.01, store $123.45 as 12345).
 // ---------------------------------------------------------------------------
 using Price    = std::int64_t;   // price in ticks
-using Quantity = std::int64_t;   // SIGNED on purpose: lets us assert(remaining >= 0)
-                                 // and detect over-fills; unsigned would underflow
-                                 // to a huge value and silently hide the bug.
+using Quantity = std::int64_t;   // SIGNED on purpose: an over-fill would show up as a
+                                 // negative number; unsigned would wrap to a huge
+                                 // value and silently hide the bug.
 using OrderId  = std::uint64_t;  // unique order identifier
 using SeqNum   = std::uint64_t;  // monotonic sequence number == deterministic "time"
 
