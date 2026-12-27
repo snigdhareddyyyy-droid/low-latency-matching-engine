@@ -1,19 +1,25 @@
-# Match Engine
+# Low-Latency Matching Engine
 
-[![CI](https://github.com/Hridye5h/Match_Engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Hridye5h/Match_Engine/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/github/license/Hridye5h/Match_Engine)](LICENSE)
+[![License: MIT](https://img.shields.io/github/license/snigdhareddyyyy-droid/low-latency-matching-engine)](LICENSE)
 
-A price-time-priority **limit-order-book matching engine** in modern C++ (C++20).
+A price-time-priority **limit-order-book matching engine** in C++20: about
+**10 M orders/s** on one thread, with no heap allocation per order once warm, and 93
+tests.
 
-> ✅ **Status:** Phases 0–4 complete — a fully tested engine (93 tests) at **~13 M orders/s, p99 ≈ 400 ns**, plus a lock-free feed pipeline, an order-protocol parser, and a tiny backtester. See the roadmap below.
+## What it does
 
-## What it does (target)
+The engine takes a stream of orders, keeps a two-sided order book, and turns crossing
+orders into trades. The best price matches first, and at the same price the earliest
+order matches first (**price-time priority**). Partial fills are supported.
 
-Ingests a stream of orders (LIMIT / MARKET / CANCEL / MODIFY), maintains a
-two-sided order book with **price-time priority** — best price first, and FIFO
-(earliest order first) within a price level — matches crossing orders into
-trades, and supports partial fills. The matching core is **single-threaded and
-deterministic**.
+| Order | Behaviour |
+|---|---|
+| LIMIT | matches what it can, the rest waits in the book |
+| MARKET | matches at any price, the rest is discarded |
+| IOC | matches what it can at its limit price, the rest is discarded |
+| FOK | fills completely right now, or does nothing |
+| CANCEL | removes a waiting order in O(1) |
+| MODIFY | cancels and re-enters, so the order goes to the back of the queue |
 
 ## Architecture
 
@@ -27,7 +33,7 @@ flowchart LR
 
     subgraph match["Matching thread (single-threaded, deterministic)"]
         ENGINE["OrderBook"]
-        IDX["order_id index<br/>O(1) cancel"]
+        IDX["OrderIndex<br/>flat hash table, O(1) cancel"]
         BIDS["bids: ticked array<br/>+ best-bid index"]
         ASKS["asks: ticked array<br/>+ best-ask index"]
         LVL["PriceLevel<br/>intrusive FIFO list"]
@@ -47,68 +53,70 @@ flowchart LR
     STRAT["backtester + strategy"] -. observes .-> ENGINE
 ```
 
-The matching core is **single-threaded and deterministic** — the feed thread only
-produces; the SPSC ring hands orders to the one matching thread. See
-[`docs/architecture.md`](docs/architecture.md) for a component legend and
+Matching is **single-threaded and deterministic**: the same input always gives the same
+trades. The feed thread only produces orders and hands them over through the ring.
+See [`docs/architecture.md`](docs/architecture.md) for each component and
 [`docs/design-decisions.md`](docs/design-decisions.md) for the reasoning.
 
 ## Design highlights
 
-- ✅ **Price-time priority** — best price first, FIFO (time order) within a level.
-- ✅ **O(1) cancel** via an `order_id → node` index into an **intrusive FIFO list**
-  at each price level (nodes drawn from an object pool).
-- ✅ **LIMIT / MARKET / IOC / FOK / MODIFY** order operations; BBO, depth, snapshot.
-- ✅ **Integer-tick prices** (never floating point); single-threaded & deterministic.
-- ✅ **Benchmark harness** — throughput + latency percentiles (p50 / p99 / p999).
-- ✅ **Arena / object-pool allocator** — zero per-order heap allocation on the hot
-  path once warm (an intrusive list of pooled nodes + a flat id-index), checked by a test.
-- ✅ **Bad input is rejected, not undefined** — a duplicate resting id or a price outside
-  the band returns a `RejectReason` and leaves the book unchanged.
-- ✅ **Lock-free SPSC ring** decoupling a feed thread from the single-threaded
-  matching thread.
-- ✅ **Order-protocol parser + replay feed handler**, plus a **tiny strategy
-  backtester** (P&L over a replayed book).
+- **Ticked-array book.** One price level per tick in a flat array, so finding a level is
+  an array lookup. The book covers a fixed price band.
+- **Intrusive FIFO list per level**, with nodes from an object pool, so an order can be
+  removed from the middle of a queue in O(1).
+- **Flat order-id index** (`OrderIndex.hpp`). An open-addressing hash table with 16-byte
+  slots, linear probing and shift-back erase.
+- **No heap allocation per order once warm**, for every order type. The pool, index and
+  trade buffer grow only when they reach a new peak size.
+  `tests/test_allocations.cpp` checks this by counting calls to `operator new`.
+- **Bad ids and prices are rejected.** An id that is already waiting,
+  an unknown id in a modify, or a price outside the band returns a `RejectReason` and
+  leaves the book unchanged.
+- **Numbered trades.** Each book stamps its trades 1, 2, 3, ... in execution order.
+- **Integer-tick prices**, never floating point.
+- **Lock-free single-producer/single-consumer ring** between the feed and matching threads.
+- **Text protocol parser, file replay, and a small strategy backtester** with P&L.
 
 ## Build
 
-**Toolchain:** GCC (MinGW-w64, UCRT) · CMake · Ninja. GoogleTest is fetched
-automatically at configure time (no manual install).
+You need a C++20 compiler (GCC, Clang or MSVC), CMake 3.20+ and Ninja. GoogleTest is
+downloaded automatically.
 
-```powershell
-# Windows / PowerShell. The first line puts the toolchain on PATH for an
-# already-open shell (new shells get it automatically after a restart):
-. .\scripts\dev-env.ps1
-
-cmake -S . -B build -G Ninja
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
-
-# Run the benchmark (optimized Release build) for throughput + latency:
-.\build\bench\bench_engine.exe
 ```
 
-## Try it (working prototype)
+To hunt for memory errors, use a Debug build with sanitizers:
 
-Download prebuilt **Linux + Windows binaries from
-[Releases](https://github.com/Hridye5h/Match_Engine/releases)** — no toolchain
-needed — or build as above. Then:
-
-```powershell
-# Replay the sample order script: prints every trade and the final book
-.\build\tools\match_cli.exe examples\sample_orders.txt
-
-# Or drive the book interactively (HELP for syntax, BOOK to print depth)
-.\build\tools\match_cli.exe
+```bash
+cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+cmake --build build-asan
+ctest --test-dir build-asan --output-on-failure
 ```
 
-Replaying [`examples/sample_orders.txt`](examples/sample_orders.txt):
+## Try it
+
+```bash
+./build/tools/match_cli examples/sample_orders.txt   # replay a script
+./build/tools/match_cli                              # type orders yourself (HELP, BOOK, QUIT)
+./build/bench/bench_engine                           # throughput and latency
+./build/bench/feed_pipeline                          # two threads over the ring
+./build/bench/backtest_demo                          # toy strategy with P&L
+```
+
+On Windows the programs end in `.exe`.
+
+The end of the output for [`examples/sample_orders.txt`](examples/sample_orders.txt),
+with notes added on the right:
 
 ```
-  TRADE  5 @ 101   (buy #5 / sell #2)     <- sweeps best ask first
-  TRADE  5 @ 102   (buy #5 / sell #1)     <- then the next level
-  TRADE  3 @ 99    (buy #3 / sell #6)     <- market sell hits best bid
+  TRADE  5 @ 101   (buy #5 / sell #2)             <- sweeps the best ask first
+  TRADE  5 @ 102   (buy #5 / sell #1)             <- then the next level
+  TRADE  3 @ 99   (buy #3 / sell #6)              <- market sell hits the best bid
   cancelled #4
-  rests  5 @ 100  (order #3, back of the queue)   <- modify forfeits priority
+  rests  5 @ 100  (order #3, back of the queue)   <- modify loses its place
 
 applied 8 commands, 3 trades
 
@@ -120,63 +128,62 @@ final   ------ book (top 5) ------
 
 ## Benchmarks
 
-Single thread, 1,000,000 limit orders within a 201-tick band (GCC 16.1 `-O3`,
-MinGW-w64 UCRT, Windows; reproducible via a fixed PRNG seed).
+One thread, 1,000,000 orders in a 201-tick band, fixed random seed. "Original" is the
+engine this project started from (see [Credits](#credits)), run on the same orders.
+Both produce the same number of trades.
 
-| Build | Throughput | p50 | p99 | p999 |
-|-------|-----------:|----:|----:|-----:|
-| Baseline (`std::map` + `std::list`)   | 4.53 M orders/s     | 200 ns | 800 ns | 2.0 µs |
-| + arena pool & **intrusive list**     | 5.57 M orders/s     | 100 ns | 700 ns | 1.9 µs |
-| + **trade-buffer reuse** (out-param)  | 9.53 M orders/s      | 100 ns | 400 ns | 0.9 µs |
-| + **ticked-array book** (O(1) levels) | **12.99 M orders/s** | 100 ns | 400 ns | 1.0 µs |
-
-Methodology, kept honest: the order stream is generated up front (excluded from
-timing); throughput is the whole batch under one clock pair; latency is
-per-submit via `steady_clock`. Sub-µs values sit at `steady_clock`'s ~100 ns
-resolution floor, and the worst-case `max` (~5–16 ms) is a Windows scheduler
-quantum (OS jitter) — which is why we report **percentiles, not max**. Each row
-above is an independent, reproducible before/after measured the same way.
-
-**Flat id-index.** The `order_id → node` index used to be a `std::unordered_map`, which
-allocates one heap node per resting order. It is now a flat open-addressing table
-(`OrderIndex.hpp`). Measured separately from the table above, on a noisy 4-core Linux
-cloud VM (GCC 13 `-O3`), median of 15 interleaved runs:
-
-| Workload | Index | Throughput | p50 | p99 |
+| Workload | Engine | Throughput | p50 | p99 |
 |---|---|---:|---:|---:|
-| limit-only | `unordered_map` | 7.11 M/s      | 103 ns | 683 ns |
-| limit-only | flat table      | **10.56 M/s** | 165 ns | 493 ns |
-| mixed      | `unordered_map` | 6.08 M/s      | 152 ns | 1033 ns |
-| mixed      | flat table      | **11.50 M/s** | 167 ns | 630 ns |
+| limit-only | original | 6.90 M/s      | 96 ns  | 728 ns |
+| limit-only | current  | **10.36 M/s** | 163 ns | 490 ns |
+| mixed      | original | 5.41 M/s      | 161 ns | 1021 ns |
+| mixed      | current  | **11.27 M/s** | 195 ns | 633 ns |
 
-*Mixed* is 60% limit, 25% cancel, 10% market, 5% modify, with every cancel and modify
-aimed at an order that is really resting. Throughput and p99 improve; the median single
-call gets slightly slower. `tests/test_allocations.cpp` checks that resting, filling and
-cancelling allocate nothing once the buffers have grown to their working size.
+*Mixed* is 60% limit, 25% cancel, 10% market and 5% modify, with every cancel and modify
+aimed at an order that is really waiting. Nearly all of the gain comes from replacing
+`std::unordered_map` with the flat index. The trade-off is that the median single call
+got slower, while throughput and p99 improved.
 
-**Feed → match pipeline:** a lock-free SPSC ring (`include/matchengine/SpscRing.hpp`)
-decouples a feed (producer) thread from the matching (consumer) thread. With orders
-pre-generated the ring is pure overhead, so the pipeline (~6.9 M/s) runs *slower*
-than the single-thread path — by design. The payoff is realism and decoupling: a
-real feed thread parses network/file data and overlaps that with matching, while
-the matching core stays single-threaded and deterministic.
+How it was measured: GCC 13.3 `-O3` on a shared 4-core Linux cloud VM, median of 25
+interleaved runs. That machine is noisy (current limit-only runs ranged from 6.9 to
+11.9 M/s), so measure on your own before comparing. Orders are generated before the
+clock starts, throughput times the whole batch once, and latency times each call with
+`steady_clock`. The maximum is left out of the table because it mostly reflects the
+operating system.
+
+`feed_pipeline` reaches about 6.1 M orders/s on the same machine. That is slower than one
+thread because the orders are already generated, so the ring is pure overhead. A real
+feed would use that thread to parse incoming data.
+
+## Known limits
+
+- One symbol per book, and prices must fit inside a fixed band.
+- Ids are checked against waiting orders only, so the id of a filled or cancelled order
+  can be used again.
+- No execution reports, self-trade prevention, fees, or stop and iceberg orders yet.
+- The backtester ignores fees, latency and market impact, and its demo uses random
+  orders, so its P&L means nothing.
 
 ## Layout
 
-| Path                   | Contents                                        |
-|------------------------|-------------------------------------------------|
-| `include/matchengine/` | Public API headers                              |
-| `src/`                 | Engine implementation                           |
-| `tests/`               | GoogleTest unit tests                           |
-| `bench/`               | Benchmark, feed-pipeline, and backtester demos  |
-| `tools/`               | `match_cli` — runnable replay/interactive demo  |
-| `examples/`            | Sample order script for replay                  |
-| `docs/`                | Architecture diagram, design-decisions notes    |
+| Path | Contents |
+|---|---|
+| `include/matchengine/` | the engine (header-only matching core) |
+| `src/` | text protocol parser |
+| `tests/` | GoogleTest unit tests |
+| `bench/` | benchmark, feed pipeline and backtest demo |
+| `tools/` | `match_cli` |
+| `examples/` | sample order script |
+| `docs/` | architecture and design notes |
 
-## Roadmap
+## License
 
-- [x] **Phase 0** — toolchain, CMake + GoogleTest, CI skeleton.
-- [x] **Phase 1** — core data model + single-level matching, partial fills.
-- [x] **Phase 2** — two-sided book, O(1) cancel, market/modify/IOC/FOK, BBO/depth/snapshot.
-- [x] **Phase 3** — benchmark harness; arena + intrusive list; trade-buffer reuse; **ticked-array book** → **12.99 M orders/s** (2.9× baseline), p99 ≈ 400 ns.
-- [x] **Phase 4** — lock-free SPSC feed thread; order-protocol parser + file-replay feed handler; tiny strategy backtester. **All stretch goals done.**
+MIT, see [LICENSE](LICENSE).
+
+## Credits
+
+This project extends [Match_Engine](https://github.com/Hridye5h/Match_Engine) by
+**Hridyesh Kumar** ([@Hridye5h](https://github.com/Hridye5h)), who wrote the original
+engine: the order book, object pool, SPSC ring, protocol parser, backtester and command-line
+tool. Added here: order rejection, the flat order-id index, trade numbering, allocation-free
+calls for every order type, the mixed benchmark, and the tests for them.
