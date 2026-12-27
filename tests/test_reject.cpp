@@ -73,3 +73,40 @@ TEST(Reject, ApplyPassesTheReasonThrough) {
     EXPECT_EQ(apply(book, c, out), RejectReason::None);
     EXPECT_EQ(apply(book, c, out), RejectReason::DuplicateId);
 }
+
+TEST(Reject, LimitPriceOutsideTheBandLeavesTheBookUnchanged) {
+    OrderBook book(100, 200);
+    std::vector<Trade> out;
+    EXPECT_EQ(book.submit_limit(limit(1, Side::Buy,  99, 5), out), RejectReason::PriceOutOfBand);
+    EXPECT_EQ(book.submit_limit(limit(2, Side::Sell, 201, 5), out), RejectReason::PriceOutOfBand);
+    EXPECT_TRUE(book.empty());
+    EXPECT_EQ(book.resting_order_count(), 0u);
+}
+
+TEST(Reject, BandEdgesAreAccepted) {
+    OrderBook book(100, 200);
+    std::vector<Trade> out;
+    EXPECT_EQ(book.submit_limit(limit(1, Side::Buy, 100, 5), out), RejectReason::None);
+    EXPECT_EQ(book.submit_limit(limit(2, Side::Sell, 200, 5), out), RejectReason::None);
+    EXPECT_EQ(book.best_bid().value(), 100);
+    EXPECT_EQ(book.best_ask().value(), 200);
+}
+
+TEST(Reject, OutOfBandLimitDoesNotTradeEvenIfItWouldCross) {
+    OrderBook book(100, 200);
+    std::vector<Trade> out;
+    book.submit_limit(limit(1, Side::Sell, 150, 5), out);
+    EXPECT_EQ(book.submit_limit(limit(2, Side::Buy, 201, 5), out), RejectReason::PriceOutOfBand);
+    EXPECT_TRUE(out.empty());
+    EXPECT_EQ(book.level_at(Side::Sell, 150)->total_quantity(), 5);
+}
+
+TEST(Reject, OutOfBandModifyKeepsTheOriginalOrder) {
+    OrderBook book(100, 200);
+    book.submit_limit(limit(1, Side::Buy, 150, 5));
+
+    EXPECT_FALSE(book.modify(1, 201, 9).has_value());   // refused before the cancel
+
+    EXPECT_EQ(book.best_bid().value(), 150);
+    EXPECT_EQ(book.level_at(Side::Buy, 150)->total_quantity(), 5);
+}
