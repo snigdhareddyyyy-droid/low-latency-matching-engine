@@ -108,19 +108,14 @@ RejectReason apply(OrderBook& book, const Command& cmd, std::vector<Trade>& out)
             o.quantity = cmd.quantity;
             return book.submit_limit(o, out);
         }
-        case CommandType::Market: {
-            const auto trades = book.submit_market(cmd.id, cmd.side, cmd.quantity);
-            out.insert(out.end(), trades.begin(), trades.end());
+        case CommandType::Market:
+            book.submit_market(cmd.id, cmd.side, cmd.quantity, out);
             break;
-        }
         case CommandType::Cancel:
             book.cancel(cmd.id);
             break;
-        case CommandType::Modify: {
-            const auto trades = book.modify(cmd.id, cmd.price, cmd.quantity);
-            if (trades) out.insert(out.end(), trades->begin(), trades->end());
-            break;
-        }
+        case CommandType::Modify:
+            return book.modify(cmd.id, cmd.price, cmd.quantity, out);
     }
     return RejectReason::None;
 }

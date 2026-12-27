@@ -42,6 +42,7 @@ enum class RejectReason : std::uint8_t {
     None,             // accepted
     DuplicateId,      // an order with this id is already resting
     PriceOutOfBand,   // limit price outside the book's [min_price, max_price]
+    UnknownId,        // modify: no resting order has this id
 };
 
 // A Trade (execution) is emitted whenever an incoming order matches a resting
