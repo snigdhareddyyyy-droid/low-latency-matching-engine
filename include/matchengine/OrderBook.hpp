@@ -81,6 +81,9 @@ public:
         if (!in_band(incoming.price)) {
             return RejectReason::PriceOutOfBand;
         }
+        // Same dispatch as match(), written out on purpose: with its own lambda the
+        // matching loop has a single caller and gets inlined here. Calling match()
+        // instead cost about 20% of limit-only throughput in bench_engine.
         auto on_resting_filled = [this](OrderId id) { index_.erase(id); };
         if (incoming.side == Side::Buy) {
             match_buy(incoming, out, on_resting_filled);
@@ -124,11 +127,13 @@ public:
         return true;
     }
 
+    // The order types below come in the same two forms as submit_limit: one that
+    // APPENDS trades to the caller's buffer (no allocation once the buffer is big
+    // enough) and a convenience one that returns a fresh vector.
+
     // MARKET order: an infinitely-aggressive limit (±sentinel price) that sweeps
-    // the opposite side and never rests. Reuses the same matching walk.
-    std::vector<Trade> submit_market(OrderId id, Side side, Quantity qty) {
-        std::vector<Trade> out;
-        auto on_resting_filled = [this](OrderId oid) { index_.erase(oid); };
+    // the opposite side and never rests. Any remainder is discarded.
+    void submit_market(OrderId id, Side side, Quantity qty, std::vector<Trade>& out) {
         Order incoming;
         incoming.id       = id;
         incoming.side     = side;
@@ -136,52 +141,64 @@ public:
         incoming.quantity = qty;
         incoming.price    = (side == Side::Buy) ? std::numeric_limits<Price>::max()
                                                 : std::numeric_limits<Price>::min();
-        if (side == Side::Buy) {
-            match_buy(incoming, out, on_resting_filled);
-        } else {
-            match_sell(incoming, out, on_resting_filled);
-        }
-        return out;   // any remainder is discarded — markets don't rest
+        match(incoming, out);
+    }
+    std::vector<Trade> submit_market(OrderId id, Side side, Quantity qty) {
+        std::vector<Trade> out;
+        submit_market(id, side, qty, out);
+        return out;
     }
 
     // MODIFY (cancel-replace): forfeits time priority by re-entering at the back.
-    // Returns nullopt, with the book unchanged, if the id is not resting or the new
-    // price is outside the band (checked BEFORE the cancel, so the order survives).
-    std::optional<std::vector<Trade>> modify(OrderId id, Price new_price, Quantity new_qty) {
+    // Rejected, with the book unchanged, if the id is not resting or the new price is
+    // outside the band (checked BEFORE the cancel, so the original order survives).
+    RejectReason modify(OrderId id, Price new_price, Quantity new_qty, std::vector<Trade>& out) {
         const OrderNode* const node = index_.find(id);
-        if (node == nullptr || !in_band(new_price)) {
-            return std::nullopt;
+        if (node == nullptr) {
+            return RejectReason::UnknownId;
         }
-        const Side side = node->order.side;
-        cancel(id);
-
+        if (!in_band(new_price)) {
+            return RejectReason::PriceOutOfBand;
+        }
         Order replacement;
         replacement.id       = id;
-        replacement.side     = side;
+        replacement.side     = node->order.side;   // read before cancel() recycles the node
         replacement.type     = OrderType::Limit;
         replacement.price    = new_price;
         replacement.quantity = new_qty;
-        return submit_limit(replacement);
+        cancel(id);
+        return submit_limit(replacement, out);
     }
-
-    // IOC: match what's available now, never rest the remainder.
-    std::vector<Trade> submit_ioc(Order incoming) {
+    // Convenience overload: nullopt if rejected.
+    std::optional<std::vector<Trade>> modify(OrderId id, Price new_price, Quantity new_qty) {
         std::vector<Trade> out;
-        auto on_resting_filled = [this](OrderId id) { index_.erase(id); };
-        if (incoming.side == Side::Buy) {
-            match_buy(incoming, out, on_resting_filled);
-        } else {
-            match_sell(incoming, out, on_resting_filled);
+        if (modify(id, new_price, new_qty, out) != RejectReason::None) {
+            return std::nullopt;
         }
         return out;
     }
 
+    // IOC: match what's available now, never rest the remainder.
+    void submit_ioc(Order incoming, std::vector<Trade>& out) { match(incoming, out); }
+    std::vector<Trade> submit_ioc(Order incoming) {
+        std::vector<Trade> out;
+        submit_ioc(incoming, out);
+        return out;
+    }
+
     // FOK: execute only if fully fillable right now (non-mutating dry-run first).
-    std::vector<Trade> submit_fok(Order incoming) {
+    // Returns false if the order was killed (no trades, book unchanged).
+    bool submit_fok(Order incoming, std::vector<Trade>& out) {
         if (!can_fully_fill(incoming)) {
-            return {};
+            return false;
         }
-        return submit_ioc(incoming);
+        match(incoming, out);
+        return true;
+    }
+    std::vector<Trade> submit_fok(Order incoming) {
+        std::vector<Trade> out;
+        submit_fok(incoming, out);
+        return out;
     }
 
     // --- Queries ------------------------------------------------------------
@@ -245,6 +262,17 @@ private:
         return static_cast<std::size_t>(price - min_price_);
     }
     Price price_at(std::size_t index) const { return min_price_ + static_cast<Price>(index); }
+
+    // Match against the opposite side, keeping index_ in sync with full fills. Shared
+    // by the order types that never rest.
+    void match(Order& incoming, std::vector<Trade>& out) {
+        auto on_resting_filled = [this](OrderId id) { index_.erase(id); };
+        if (incoming.side == Side::Buy) {
+            match_buy(incoming, out, on_resting_filled);
+        } else {
+            match_sell(incoming, out, on_resting_filled);
+        }
+    }
 
     // A buy sweeps asks from the best (lowest) price upward while they cross.
     template <typename OnFilled>

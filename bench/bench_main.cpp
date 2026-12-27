@@ -13,7 +13,6 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
-#include <utility>
 #include <vector>
 
 #include <matchengine/OrderBook.hpp>
@@ -40,13 +39,13 @@ inline void run_one(OrderBook& book, const bench::Op& op, std::vector<Trade>& bu
             book.submit_limit(o, buf);
             break;
         case bench::OpType::Market:
-            buf = book.submit_market(o.id, o.side, o.quantity);
+            book.submit_market(o.id, o.side, o.quantity, buf);
             break;
         case bench::OpType::Cancel:
             book.cancel(o.id);
             break;
         case bench::OpType::Modify:
-            if (auto trades = book.modify(o.id, o.price, o.quantity)) buf = std::move(*trades);
+            book.modify(o.id, o.price, o.quantity, buf);
             break;
     }
 }

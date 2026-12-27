@@ -110,3 +110,14 @@ TEST(Reject, OutOfBandModifyKeepsTheOriginalOrder) {
     EXPECT_EQ(book.best_bid().value(), 150);
     EXPECT_EQ(book.level_at(Side::Buy, 150)->total_quantity(), 5);
 }
+
+TEST(Reject, ModifyReportsWhyItRefused) {
+    OrderBook book(100, 200);
+    std::vector<Trade> out;
+    book.submit_limit(limit(1, Side::Buy, 150, 5), out);
+
+    EXPECT_EQ(book.modify(9, 150, 5, out), RejectReason::UnknownId);
+    EXPECT_EQ(book.modify(1, 201, 5, out), RejectReason::PriceOutOfBand);
+    EXPECT_EQ(book.modify(1, 160, 5, out), RejectReason::None);
+    EXPECT_EQ(book.best_bid().value(), 160);
+}

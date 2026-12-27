@@ -36,9 +36,10 @@ public:
 private:
     void send(Side side, Quantity qty) {
         if (qty <= 0) return;
-        const std::vector<Trade> trades = book_.submit_market(next_id_++, side, qty);
+        trades_.clear();
+        book_.submit_market(next_id_++, side, qty, trades_);
         ++result_.strategy_orders;
-        for (const Trade& t : trades) {
+        for (const Trade& t : trades_) {
             const long long notional = static_cast<long long>(t.quantity) * t.price;
             if (side == Side::Buy) {
                 result_.position += t.quantity;
@@ -53,6 +54,7 @@ private:
     OrderBook&      book_;
     BacktestResult& result_;
     OrderId&        next_id_;
+    std::vector<Trade> trades_;   // reused across sends: no per-order allocation
 };
 
 // Replay a text market feed into `book`; after each applied command, invoke

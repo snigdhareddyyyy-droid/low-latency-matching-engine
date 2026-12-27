@@ -89,3 +89,24 @@ TEST(Allocations, RestAndFillAllocateNothingOnceWarm) {
     EXPECT_EQ(after - before, 0u);
     EXPECT_TRUE(book.empty());
 }
+
+TEST(Allocations, MarketIocFokAndModifyAllocateNothingOnceWarm) {
+    OrderBook book;
+    std::vector<Trade> out;
+    warm_up(book, out);
+    book.submit_limit(limit(1, Side::Sell, 100, 1'000'000), out);
+    book.submit_limit(limit(2, Side::Buy, 50, 5), out);
+
+    const std::size_t before = g_allocations;
+    for (OrderId id = 10; id < 1'010; ++id) {
+        out.clear();
+        book.submit_market(id, Side::Buy, 1, out);
+        book.submit_ioc(limit(id, Side::Buy, 100, 1), out);
+        book.submit_fok(limit(id, Side::Buy, 100, 1), out);
+        book.modify(2, 50 + static_cast<Price>(id % 10), 5, out);
+    }
+    const std::size_t after = g_allocations;
+
+    EXPECT_EQ(after - before, 0u);
+    EXPECT_EQ(out.size(), 3u);             // one trade each from market, IOC and FOK
+}
