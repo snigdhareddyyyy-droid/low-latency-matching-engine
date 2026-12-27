@@ -145,10 +145,9 @@ bool handle_line(std::string_view raw, OrderBook& book, std::vector<Trade>& buf,
             break;
         }
         case CommandType::Market: {
-            const auto trades = book.submit_market(cmd->id, cmd->side, cmd->quantity);
+            book.submit_market(cmd->id, cmd->side, cmd->quantity, buf);
             Quantity filled = 0;
-            for (const Trade& t : trades) { print_trade(t); filled += t.quantity; }
-            buf.assign(trades.begin(), trades.end());
+            for (const Trade& t : buf) { print_trade(t); filled += t.quantity; }
             if (filled < cmd->quantity) {
                 std::cout << "  unfilled " << (cmd->quantity - filled)
                           << " discarded (market orders never rest)\n";
@@ -160,14 +159,12 @@ bool handle_line(std::string_view raw, OrderBook& book, std::vector<Trade>& buf,
                       << cmd->id << '\n';
             break;
         case CommandType::Modify: {
-            const auto trades = book.modify(cmd->id, cmd->price, cmd->quantity);
-            if (!trades) {
+            if (book.modify(cmd->id, cmd->price, cmd->quantity, buf) == RejectReason::UnknownId) {
                 std::cout << "  ! no such order #" << cmd->id << '\n';
                 break;
             }
             Quantity filled = 0;
-            for (const Trade& t : *trades) { print_trade(t); filled += t.quantity; }
-            buf.assign(trades->begin(), trades->end());
+            for (const Trade& t : buf) { print_trade(t); filled += t.quantity; }
             if (filled < cmd->quantity) {
                 std::cout << "  rests  " << (cmd->quantity - filled) << " @ " << cmd->price
                           << "  (order #" << cmd->id << ", back of the queue)\n";
