@@ -98,9 +98,10 @@ so a new peak number of resting orders causes one slow call.
 - **`Trade.sequence` numbers trades only** — 1, 2, 3, ... per book, in execution
   order, so a consumer can sort trades and spot a missing one. Rests, cancels and
   rejects get no number; numbering every event belongs with execution reports.
-- **Convenience `submit_*` returns `std::vector<Trade>`** — fine for callers, but
-  the hot path uses the `submit_limit(order, out&)` overload to avoid the per-call
-  allocation (done in Phase 3 — see §8).
+- **Every order type has two forms.** One appends trades to the caller's buffer and
+  allocates nothing once that buffer is big enough; `apply()`, the `Router`, the CLI
+  and the benchmark all use it. The other returns a fresh `std::vector<Trade>` and is
+  there for convenience in tests.
 - **Levels: started as `std::map` (O(log L)), now a ticked array (O(1))** — see §8.
   The map remains the right choice for an unbounded / sparse price space.
 - **Self-trade prevention, fees, multiple symbols** — out of scope; each is an
