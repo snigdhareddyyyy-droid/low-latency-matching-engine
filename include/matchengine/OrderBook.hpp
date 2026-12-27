@@ -252,7 +252,7 @@ private:
         while (incoming.quantity > 0 && best_ask_idx_ != NONE) {
             PriceLevel& level = ask_levels_[best_ask_idx_];
             if (!crosses(Side::Buy, incoming.price, level.price())) break;
-            match_at_level(incoming, level, out, on_resting_filled);
+            match_at_level(incoming, level, out, last_trade_seq_, on_resting_filled);
             if (level.empty()) rescan_best_ask();
         }
     }
@@ -263,7 +263,7 @@ private:
         while (incoming.quantity > 0 && best_bid_idx_ != NONE) {
             PriceLevel& level = bid_levels_[best_bid_idx_];
             if (!crosses(Side::Sell, incoming.price, level.price())) break;
-            match_at_level(incoming, level, out, on_resting_filled);
+            match_at_level(incoming, level, out, last_trade_seq_, on_resting_filled);
             if (level.empty()) rescan_best_bid();
         }
     }
@@ -332,6 +332,7 @@ private:
     std::vector<PriceLevel> ask_levels_;
     std::size_t best_bid_idx_ = NONE;        // highest non-empty bid index
     std::size_t best_ask_idx_ = NONE;        // lowest  non-empty ask index
+    SeqNum      last_trade_seq_ = 0;         // sequence of the latest trade (0 = none yet)
     OrderIndex  index_;                      // id -> node, for O(1) cancel / modify
 };
 

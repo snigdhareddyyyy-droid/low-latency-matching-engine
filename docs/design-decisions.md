@@ -95,8 +95,9 @@ so a new peak number of resting orders causes one slow call.
   even if the order could have traded first. It used to be only an `assert`, which
   a Release build removes, so a bad price indexed past the end of the level array.
   Rule of thumb: `assert` is for our own bugs, a returned error is for bad input.
-- **`Trade.sequence` is currently 0** — a global event-sequence counter is the
-  natural next step (stamps a total order on all executions).
+- **`Trade.sequence` numbers trades only** — 1, 2, 3, ... per book, in execution
+  order, so a consumer can sort trades and spot a missing one. Rests, cancels and
+  rejects get no number; numbering every event belongs with execution reports.
 - **Convenience `submit_*` returns `std::vector<Trade>`** — fine for callers, but
   the hot path uses the `submit_limit(order, out&)` overload to avoid the per-call
   allocation (done in Phase 3 — see §8).
