@@ -97,7 +97,7 @@ std::optional<Command> parse_command(std::string_view line) {
     return std::nullopt;                               // unknown verb
 }
 
-void apply(OrderBook& book, const Command& cmd, std::vector<Trade>& out) {
+RejectReason apply(OrderBook& book, const Command& cmd, std::vector<Trade>& out) {
     switch (cmd.type) {
         case CommandType::Limit: {
             Order o;
@@ -106,8 +106,7 @@ void apply(OrderBook& book, const Command& cmd, std::vector<Trade>& out) {
             o.type     = OrderType::Limit;
             o.price    = cmd.price;
             o.quantity = cmd.quantity;
-            book.submit_limit(o, out);
-            break;
+            return book.submit_limit(o, out);
         }
         case CommandType::Market: {
             const auto trades = book.submit_market(cmd.id, cmd.side, cmd.quantity);
@@ -123,6 +122,7 @@ void apply(OrderBook& book, const Command& cmd, std::vector<Trade>& out) {
             break;
         }
     }
+    return RejectReason::None;
 }
 
 std::size_t replay(std::istream& in, OrderBook& book, std::vector<Trade>& out) {

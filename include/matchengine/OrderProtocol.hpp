@@ -33,11 +33,12 @@ struct Command {
 std::optional<Command> parse_command(std::string_view line);
 
 // Apply a parsed command to `book`, appending any resulting trades to `out`.
-void apply(OrderBook& book, const Command& cmd, std::vector<Trade>& out);
+// Returns why the book refused the order, or RejectReason::None.
+RejectReason apply(OrderBook& book, const Command& cmd, std::vector<Trade>& out);
 
 // Feed handler: read commands line-by-line from `in`, apply each to `book`, and
-// append all trades to `out`. Returns the number of commands applied. Point `in`
-// at a file (an order replay) or any std::istream.
+// append all trades to `out`. Returns the number of commands processed, including
+// any the book rejected (those change nothing). Point `in` at a file (an order replay) or any std::istream.
 std::size_t replay(std::istream& in, OrderBook& book, std::vector<Trade>& out);
 
 } // namespace matchengine
