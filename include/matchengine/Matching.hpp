@@ -28,9 +28,14 @@ inline bool crosses(Side incoming_side, Price incoming_price, Price resting_pric
 // the order in place (same list node, same iterator), so no hook fires. Because
 // the callable is a template parameter rather than a std::function, the no-op
 // case (see the 3-argument overload) compiles away to nothing.
+//
+// `last_sequence` is the number of the most recent trade. Each fill increments it
+// and stamps the new value on the Trade. The caller owns the counter, so numbering
+// carries on from one level, and one order, to the next.
 template <typename OnRestingFilled>
 inline void match_at_level(Order& incoming, PriceLevel& level,
-                           std::vector<Trade>& trades, OnRestingFilled on_resting_filled) {
+                           std::vector<Trade>& trades, SeqNum& last_sequence,
+                           OnRestingFilled on_resting_filled) {
     if (level.empty() || !crosses(incoming.side, incoming.price, level.price())) {
         return;
     }
@@ -42,6 +47,7 @@ inline void match_at_level(Order& incoming, PriceLevel& level,
         Trade t;
         t.price    = level.price();                     // execute at the resting price
         t.quantity = fill;
+        t.sequence = ++last_sequence;
         if (incoming.side == Side::Buy) {
             t.buy_order_id  = incoming.id;
             t.sell_order_id = resting.id;
@@ -62,9 +68,10 @@ inline void match_at_level(Order& incoming, PriceLevel& level,
 }
 
 // Convenience overload with no hook — used by tests and any matching that does
-// not maintain an external index.
+// not maintain an external index. Trades are numbered from 1 within the call.
 inline void match_at_level(Order& incoming, PriceLevel& level, std::vector<Trade>& trades) {
-    match_at_level(incoming, level, trades, [](OrderId) noexcept {});
+    SeqNum last_sequence = 0;
+    match_at_level(incoming, level, trades, last_sequence, [](OrderId) noexcept {});
 }
 
 } // namespace matchengine

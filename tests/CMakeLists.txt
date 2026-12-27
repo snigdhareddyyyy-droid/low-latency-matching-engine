@@ -26,6 +26,7 @@ add_executable(unit_tests
   test_backtest.cpp
   test_reject.cpp
   test_order_index.cpp
+  test_trade_sequence.cpp
 )
 target_link_libraries(unit_tests
   PRIVATE
