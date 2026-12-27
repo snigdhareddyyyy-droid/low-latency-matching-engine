@@ -25,6 +25,7 @@ add_executable(unit_tests
   test_protocol.cpp
   test_backtest.cpp
   test_reject.cpp
+  test_order_index.cpp
 )
 target_link_libraries(unit_tests
   PRIVATE
@@ -34,6 +35,11 @@ target_link_libraries(unit_tests
     Threads::Threads     # for the multi-threaded SPSC ring test
 )
 
+# Separate executable: it replaces the global operator new to count allocations.
+add_executable(alloc_tests test_allocations.cpp)
+target_link_libraries(alloc_tests PRIVATE matchengine me_project_options GTest::gtest_main)
+
 # Register each TEST() with CTest so `ctest` runs and reports them individually.
 include(GoogleTest)
 gtest_discover_tests(unit_tests)
+gtest_discover_tests(alloc_tests)

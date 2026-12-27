@@ -75,6 +75,15 @@ Every entry is a "why did you do it that way?" you should be able to defend.
 - **MODIFY:** cancel + re-submit → **forfeits time priority** (re-enters at the
   back), so you can't amend your way to the front of the queue.
 
+### Why a flat hash table and not `std::unordered_map`
+
+`unordered_map` allocates a heap node for every entry, so each resting order cost a
+`malloc` and each departing one a `free`. `OrderIndex` keeps `{id, node*}` slots in one
+array: linear probing, at most half full, and erase shifts entries back instead of
+leaving "deleted" markers. The side and price are read from the node itself, so a slot
+is only 16 bytes (four per cache line). The array still allocates when it **doubles**,
+so a new peak number of resting orders causes one slow call.
+
 ## 7. Deliberate simplifications (and how I'd extend them)
 
 - **Ids are only checked against RESTING orders.** `submit_limit` rejects an id
