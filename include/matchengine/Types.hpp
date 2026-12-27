@@ -53,7 +53,7 @@ struct Trade {
     OrderId  sell_order_id = 0;
     Price    price         = 0;
     Quantity quantity      = 0;
-    SeqNum   sequence      = 0;  // when it happened, for deterministic ordering
+    SeqNum   sequence      = 0;  // 1, 2, 3, ... in execution order, per book
 };
 
 } // namespace matchengine
