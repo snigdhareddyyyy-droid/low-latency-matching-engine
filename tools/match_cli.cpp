@@ -10,9 +10,8 @@
 //   MODIFY,<id>,<price>,<qty>
 // Extra CLI commands: BOOK (print depth), HELP, QUIT. '#' starts a comment.
 //
-// The engine treats an out-of-band price as a precondition violation (an assert,
-// compiled out in Release builds), so the CLI validates prices here at the input
-// boundary — the right place for user-facing validation.
+// The engine itself rejects an out-of-band price; the CLI checks first so that it
+// can tell the user what the allowed range is.
 
 #include <cstddef>
 #include <fstream>
@@ -133,7 +132,7 @@ bool handle_line(std::string_view raw, OrderBook& book, std::vector<Trade>& buf,
             o.type     = OrderType::Limit;
             o.price    = cmd->price;
             o.quantity = cmd->quantity;
-            if (book.submit_limit(o, buf) == RejectReason::DuplicateId) {
+            if (book.submit_limit(o, buf) == RejectReason::DuplicateId) {   // price checked above
                 std::cout << "  ! rejected: order #" << cmd->id << " is already resting\n";
                 return true;
             }

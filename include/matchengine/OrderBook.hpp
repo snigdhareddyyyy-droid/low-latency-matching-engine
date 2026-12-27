@@ -39,8 +39,9 @@ struct BookSnapshot {
 // order_id -> location index gives O(1) cancel. Only RESTING orders are indexed.
 class OrderBook {
 public:
-    // The book covers ticks [min_price, max_price]. Submitting a LIMIT order
-    // whose price is outside the band is a precondition violation. The defaults
+    // The book covers ticks [min_price, max_price]. A LIMIT order or MODIFY whose
+    // price is outside the band is rejected (there is no level to rest it in);
+    // MARKET / IOC / FOK never rest, so any price is safe for them. The defaults
     // keep `OrderBook book;` valid for tests; real use passes the instrument's
     // actual price band (the benchmark does).
     explicit OrderBook(Price min_price = 0, Price max_price = 8191)
@@ -69,9 +70,16 @@ public:
     // the first order could then trade but never be cancelled. The check runs
     // before matching, so a rejected order never trades. An id is free to reuse
     // once its order has been filled or cancelled.
+    //
+    // The price must be inside the band. This is a real check, not an assert: a
+    // Release build compiles asserts out, and an out-of-band price would then
+    // index past the end of the level arrays.
     RejectReason submit_limit(Order incoming, std::vector<Trade>& out) {
         if (index_.contains(incoming.id)) {
             return RejectReason::DuplicateId;
+        }
+        if (!in_band(incoming.price)) {
+            return RejectReason::PriceOutOfBand;
         }
         auto on_resting_filled = [this](OrderId id) { index_.erase(id); };
         if (incoming.side == Side::Buy) {
@@ -137,9 +145,11 @@ public:
     }
 
     // MODIFY (cancel-replace): forfeits time priority by re-entering at the back.
+    // Returns nullopt, with the book unchanged, if the id is not resting or the new
+    // price is outside the band (checked BEFORE the cancel, so the order survives).
     std::optional<std::vector<Trade>> modify(OrderId id, Price new_price, Quantity new_qty) {
         auto idx = index_.find(id);
-        if (idx == index_.end()) {
+        if (idx == index_.end() || !in_band(new_price)) {
             return std::nullopt;
         }
         const Side side = idx->second.side;
@@ -190,7 +200,7 @@ public:
 
     // Read-only peek at a price level (nullptr if out of band or empty).
     const PriceLevel* level_at(Side side, Price price) const {
-        if (price < min_price_ || price > price_at(band_ - 1)) {
+        if (!in_band(price)) {
             return nullptr;
         }
         const PriceLevel& lvl = (side == Side::Buy) ? bid_levels_[index_of(price)]
@@ -235,8 +245,11 @@ private:
         OrderNode*  node;
     };
 
+    bool in_band(Price price) const {
+        return price >= min_price_ && price <= price_at(band_ - 1);
+    }
     std::size_t index_of(Price price) const {
-        assert(price >= min_price_ && price <= price_at(band_ - 1) && "price outside book band");
+        assert(in_band(price) && "price outside book band");   // callers have checked
         return static_cast<std::size_t>(price - min_price_);
     }
     Price price_at(std::size_t index) const { return min_price_ + static_cast<Price>(index); }

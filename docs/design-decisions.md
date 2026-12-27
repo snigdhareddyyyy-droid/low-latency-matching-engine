@@ -82,6 +82,10 @@ Every entry is a "why did you do it that way?" you should be able to defend.
   entry would overwrite the first and leave an order nobody could cancel. Ids of
   filled or cancelled orders may be reused: remembering every id ever seen would
   need unbounded memory. The check costs one hash lookup per submit.
+- **A limit price outside the band is rejected** (`RejectReason::PriceOutOfBand`),
+  even if the order could have traded first. It used to be only an `assert`, which
+  a Release build removes, so a bad price indexed past the end of the level array.
+  Rule of thumb: `assert` is for our own bugs, a returned error is for bad input.
 - **`Trade.sequence` is currently 0** — a global event-sequence counter is the
   natural next step (stamps a total order on all executions).
 - **Convenience `submit_*` returns `std::vector<Trade>`** — fine for callers, but
