@@ -40,7 +40,7 @@ flowchart LR
 | ticked arrays | *(in `OrderBook`)* | flat `vector<PriceLevel>` per side, indexed by tick; best bid/ask tracked as running indices → **O(1) BBO** |
 | PriceLevel | `include/matchengine/PriceLevel.hpp` | intrusive FIFO list of resting orders at one price (the "time" in price-time priority) |
 | OrderPool | `include/matchengine/OrderPool.hpp` | object pool for order nodes — **zero per-order heap allocation** |
-| order_id index | *(in `OrderBook`)* | `unordered_map<OrderId, node>` → **O(1) cancel / modify** |
+| order_id index | *(in `OrderBook`)* | `OrderIndex.hpp`: flat open-addressing hash table, id → node → **O(1) cancel / modify**, no allocation per order |
 | backtester | `include/matchengine/Backtest.hpp` | replays a market, runs a strategy via a `Router`, tracks mark-to-market P&L |
 
 ## Key properties
